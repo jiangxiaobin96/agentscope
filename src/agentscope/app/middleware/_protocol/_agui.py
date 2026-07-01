@@ -12,11 +12,13 @@ from ....event import (
     DataBlockStartEvent,
     ExceedMaxItersEvent,
     ExternalExecutionResultEvent,
+    IterationExtensionResultEvent,
     ModelCallEndEvent,
     ModelCallStartEvent,
     ReplyEndEvent,
     ReplyStartEvent,
     RequireExternalExecutionEvent,
+    RequireIterationExtensionEvent,
     RequireUserConfirmEvent,
     TextBlockDeltaEvent,
     TextBlockEndEvent,
@@ -233,9 +235,21 @@ class AGUIProtocolMiddleware(ProtocolMiddlewareBase):
                 value=event.model_dump(exclude_none=True),
             )
 
+        if isinstance(event, RequireIterationExtensionEvent):
+            return AGUICustomEvent(
+                name="require_iteration_extension",
+                value=event.model_dump(exclude_none=True),
+            )
+
         if isinstance(event, RequireExternalExecutionEvent):
             return AGUICustomEvent(
                 name="require_external_execution",
+                value=event.model_dump(exclude_none=True),
+            )
+
+        if isinstance(event, IterationExtensionResultEvent):
+            return AGUICustomEvent(
+                name="iteration_extension_result",
                 value=event.model_dump(exclude_none=True),
             )
 

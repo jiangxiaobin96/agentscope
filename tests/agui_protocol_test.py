@@ -20,11 +20,13 @@ from agentscope.event import (
     DataBlockStartEvent,
     ExceedMaxItersEvent,
     ExternalExecutionResultEvent,
+    IterationExtensionResultEvent,
     ModelCallEndEvent,
     ModelCallStartEvent,
     ReplyEndEvent,
     ReplyStartEvent,
     RequireExternalExecutionEvent,
+    RequireIterationExtensionEvent,
     RequireUserConfirmEvent,
     TextBlockDeltaEvent,
     TextBlockEndEvent,
@@ -230,6 +232,33 @@ class AGUIProtocolLifecycleTest(IsolatedAsyncioTestCase):
         self.assertEqual(result["type"], "RUN_ERROR")
         self.assertIn("my_agent", result["message"])
         self.assertEqual(result["code"], "exceed_max_iters")
+
+    async def test_require_iteration_extension_to_custom_event(self) -> None:
+        """Test RequireIterationExtensionEvent -> custom AGUI event."""
+        event = RequireIterationExtensionEvent(
+            reply_id="reply_1",
+            name="my_agent",
+            current_iteration=20,
+            max_iterations=20,
+        )
+        result = self.mw._convert_to_protocol(event)
+
+        self.assertEqual(result["type"], "CUSTOM")
+        self.assertEqual(result["name"], "require_iteration_extension")
+        self.assertEqual(result["value"]["current_iteration"], 20)
+        self.assertEqual(result["value"]["max_iterations"], 20)
+
+    async def test_iteration_extension_result_to_custom_event(self) -> None:
+        """Test IterationExtensionResultEvent -> custom AGUI event."""
+        event = IterationExtensionResultEvent(
+            reply_id="reply_1",
+            confirmed=True,
+        )
+        result = self.mw._convert_to_protocol(event)
+
+        self.assertEqual(result["type"], "CUSTOM")
+        self.assertEqual(result["name"], "iteration_extension_result")
+        self.assertTrue(result["value"]["confirmed"])
 
     async def asyncTearDown(self) -> None:
         """The async teardown method."""
@@ -694,6 +723,13 @@ class AGUIProtocolCamelCaseTest(IsolatedAsyncioTestCase):
             ),
             ToolCallEndEvent(reply_id="r", tool_call_id="t"),
             ExceedMaxItersEvent(reply_id="r", name="a"),
+            RequireIterationExtensionEvent(
+                reply_id="r",
+                name="a",
+                current_iteration=1,
+                max_iterations=1,
+            ),
+            IterationExtensionResultEvent(reply_id="r", confirmed=True),
         ]
 
         for event in events:

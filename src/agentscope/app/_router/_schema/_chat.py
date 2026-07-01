@@ -4,7 +4,11 @@
 from pydantic import BaseModel, Field
 
 from ....message import Msg
-from ....event import UserConfirmResultEvent, ExternalExecutionResultEvent
+from ....event import (
+    IterationExtensionResultEvent,
+    UserConfirmResultEvent,
+    ExternalExecutionResultEvent,
+)
 
 
 class ChatRequest(BaseModel):
@@ -21,6 +25,7 @@ class ChatRequest(BaseModel):
     input: (
         Msg
         | list[Msg]
+        | IterationExtensionResultEvent
         | UserConfirmResultEvent
         | ExternalExecutionResultEvent
         | None

@@ -436,6 +436,12 @@ class Msg(BaseModel):
                         # Record the suggestions
                         b.suggested_rules = tool_call.suggested_rules
 
+            case EventType.REQUIRE_ITERATION_EXTENSION:
+                pass
+
+            case EventType.ITERATION_EXTENSION_RESULT:
+                pass
+
             case EventType.USER_CONFIRM_RESULT:
                 for result in event.confirm_results:
                     b = self._find_block("tool_call", result.tool_call.id)

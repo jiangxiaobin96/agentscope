@@ -477,7 +477,7 @@ async def _worker_still_asking(
     last_msg = session.state.context[-1]
     if last_msg.role != "assistant" or last_msg.id != reply_id:
         return False
-    return any(
+    return session.state.awaiting_iteration_extension or any(
         tc.state in (ToolCallState.ASKING, ToolCallState.SUBMITTED)
         for tc in last_msg.get_content_blocks("tool_call")
     )

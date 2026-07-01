@@ -28,7 +28,9 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from ....event import (
+    IterationExtensionResultEvent,
     RequireUserConfirmEvent,
+    RequireIterationExtensionEvent,
     RequireExternalExecutionEvent,
     UserConfirmResultEvent,
     ExternalExecutionResultEvent,
@@ -56,11 +58,11 @@ class SubagentHitlProjector:
     """Projection feed key (namespaces the entry within a session's
     shared projection hash)."""
 
-    EVT_REQUIRE = "subagent_require_user_confirm"
+    EVT_REQUIRE = "subagent_require_hitl"
     """``CustomEvent.name`` used to push/replay a pending request to the
     leader's event stream."""
 
-    EVT_RESULT = "subagent_user_confirm_result"
+    EVT_RESULT = "subagent_hitl_result"
     """``CustomEvent.name`` used to tell the leader UI a pending request
     has been resolved and its card should be cleared."""
 
@@ -127,8 +129,10 @@ class SubagentHitlProjector:
         if not isinstance(
             event,
             (
+                RequireIterationExtensionEvent,
                 RequireUserConfirmEvent,
                 RequireExternalExecutionEvent,
+                IterationExtensionResultEvent,
                 UserConfirmResultEvent,
                 ExternalExecutionResultEvent,
                 ReplyEndEvent,
@@ -147,7 +151,11 @@ class SubagentHitlProjector:
 
         if isinstance(
             event,
-            (RequireUserConfirmEvent, RequireExternalExecutionEvent),
+            (
+                RequireIterationExtensionEvent,
+                RequireUserConfirmEvent,
+                RequireExternalExecutionEvent,
+            ),
         ):
             payload = {
                 "worker_session_id": session_record.id,
@@ -155,9 +163,13 @@ class SubagentHitlProjector:
                 "worker_agent_name": agent_record.data.name,
                 "reply_id": event.reply_id,
                 "event_type": (
+                    "require_iteration_extension"
+                    if isinstance(event, RequireIterationExtensionEvent)
+                    else (
                     "require_user_confirm"
                     if isinstance(event, RequireUserConfirmEvent)
                     else "require_external_execution"
+                    )
                 ),
                 "event": event.model_dump(mode="json"),
                 "created_at": datetime.now().isoformat(),

@@ -15,6 +15,7 @@ from ._utils import _serialize_to_str
 from ...model import ChatResponse, ChatModelBase
 from ...event import (
     ExternalExecutionResultEvent,
+    IterationExtensionResultEvent,
     UserConfirmResultEvent,
 )
 
@@ -466,6 +467,10 @@ def _get_agent_request_attributes(
             attributes[
                 SpanAttributes.GEN_AI_INPUT_MESSAGES
             ] = _serialize_to_str(input_messages)
+        elif isinstance(inputs, IterationExtensionResultEvent):
+            attributes[
+                SpanAttributes.AGENTSCOPE_INCOMING_EVENT_TYPE
+            ] = "iteration_extension_result"
         elif isinstance(inputs, UserConfirmResultEvent):
             attributes[
                 SpanAttributes.AGENTSCOPE_INCOMING_EVENT_TYPE

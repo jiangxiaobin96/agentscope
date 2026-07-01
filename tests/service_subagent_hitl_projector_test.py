@@ -22,6 +22,8 @@ from agentscope.app.storage._model._agent import AgentRecord, AgentData
 from agentscope.app.storage._model._session import SessionRecord
 from agentscope.app.storage._model._team import TeamRecord
 from agentscope.event import (
+    IterationExtensionResultEvent,
+    RequireIterationExtensionEvent,
     RequireUserConfirmEvent,
     RequireExternalExecutionEvent,
     UserConfirmResultEvent,
@@ -183,6 +185,22 @@ class TestSubagentHitlProjectorRequire(IsolatedAsyncioTestCase):
             "require_external_execution",
         )
 
+    async def test_require_iteration_extension_marks_event_type(self) -> None:
+        """A ``RequireIterationExtensionEvent`` is mirrored too."""
+        event = RequireIterationExtensionEvent.model_construct(
+            reply_id="r1",
+            name="researcher",
+            current_iteration=20,
+            max_iterations=20,
+        )
+        projection = await self._run_require(event)
+
+        card = projection.store[(_LEADER_SID, SubagentHitlProjector.KIND)]
+        self.assertEqual(
+            card[_entry_id()]["event_type"],
+            "require_iteration_extension",
+        )
+
 
 class TestSubagentHitlProjectorClear(IsolatedAsyncioTestCase):
     """The result / reply-end → delete + publish path."""
@@ -237,6 +255,21 @@ class TestSubagentHitlProjectorClear(IsolatedAsyncioTestCase):
             ExternalExecutionResultEvent.model_construct(
                 reply_id="r1",
                 execution_results=[],
+            ),
+        )
+        card = projection.store[(_LEADER_SID, SubagentHitlProjector.KIND)]
+        self.assertNotIn(_entry_id(), card)
+        self.assertEqual(
+            projection.published[0][1],
+            SubagentHitlProjector.EVT_RESULT,
+        )
+
+    async def test_iteration_extension_result_clears_card(self) -> None:
+        """An ``IterationExtensionResultEvent`` also clears the card."""
+        projection = await self._seed_then(
+            IterationExtensionResultEvent.model_construct(
+                reply_id="r1",
+                confirmed=True,
             ),
         )
         card = projection.store[(_LEADER_SID, SubagentHitlProjector.KIND)]

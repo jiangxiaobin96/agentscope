@@ -31,7 +31,11 @@ from typing import TYPE_CHECKING, Self
 from pydantic import TypeAdapter
 
 from ..._logging import logger
-from ...event import UserConfirmResultEvent, ExternalExecutionResultEvent
+from ...event import (
+    IterationExtensionResultEvent,
+    UserConfirmResultEvent,
+    ExternalExecutionResultEvent,
+)
 from ..message_bus import MessageBusKeys
 from .._bus_ops import enqueue_run_trigger
 
@@ -44,7 +48,9 @@ if TYPE_CHECKING:
 # Parses a queued ``resume`` input dict back into its concrete event,
 # discriminated by the ``type`` field shared by both result events.
 _RESUME_INPUT_ADAPTER: TypeAdapter = TypeAdapter(
-    UserConfirmResultEvent | ExternalExecutionResultEvent,
+    IterationExtensionResultEvent
+    | UserConfirmResultEvent
+    | ExternalExecutionResultEvent,
 )
 
 # Delay before re-queuing a ``resume`` trigger whose target session is
@@ -228,7 +234,12 @@ class WakeupDispatcher:
         # Parse the resume input early so every downstream path
         # (lock-retry, spawn-retry) receives a typed event object
         # rather than a raw dict.
-        input_msg: UserConfirmResultEvent | ExternalExecutionResultEvent | None
+        input_msg: (
+            IterationExtensionResultEvent
+            | UserConfirmResultEvent
+            | ExternalExecutionResultEvent
+            | None
+        )
         input_msg = None
         if is_resume:
             if raw_input is None:
@@ -321,7 +332,8 @@ class WakeupDispatcher:
         user_id: str,
         session_id: str,
         agent_id: str,
-        input_msg: UserConfirmResultEvent
+        input_msg: IterationExtensionResultEvent
+        | UserConfirmResultEvent
         | ExternalExecutionResultEvent
         | None,
     ) -> None:

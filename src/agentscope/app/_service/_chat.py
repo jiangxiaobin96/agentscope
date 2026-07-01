@@ -40,6 +40,7 @@ from ..._logging import logger
 from ...agent import Agent, ModelConfig
 from ...event import (
     AgentEvent,
+    IterationExtensionResultEvent,
     ReplyStartEvent,
     UserConfirmResultEvent,
     ExternalExecutionResultEvent,
@@ -142,6 +143,7 @@ class ChatService:
         agent_id: str,
         input_msg: Msg
         | list[Msg]
+        | IterationExtensionResultEvent
         | UserConfirmResultEvent
         | ExternalExecutionResultEvent
         | None = None,
@@ -176,9 +178,10 @@ class ChatService:
                   wakeup dispatcher when there is no fresh user input
                   but pending inbox content needs draining (Case A
                   with no input).
-                - ``UserConfirmResultEvent`` /
+                - ``IterationExtensionResultEvent`` /
+                  ``UserConfirmResultEvent`` /
                   ``ExternalExecutionResultEvent``: resume an awaiting
-                  tool call (Case B).
+                  outside interaction (Case B).
         """
         try:
             await self._run_impl(user_id, session_id, agent_id, input_msg)
@@ -369,13 +372,14 @@ class ChatService:
                     if tc.state
                     in (ToolCallState.ASKING, ToolCallState.SUBMITTED)
                 ]
-                if awaiting:
+                if awaiting or agent.state.awaiting_iteration_extension:
                     logger.info(
                         "Skipping wake-up for session %s: agent is parked "
-                        "on %d awaiting tool call(s); inbox messages will "
-                        "be drained when the agent resumes.",
+                        "on %d awaiting tool call(s), iteration_extension=%s; "
+                        "inbox messages will be drained when the agent resumes.",
                         session_id,
                         len(awaiting),
+                        agent.state.awaiting_iteration_extension,
                     )
                     return
 

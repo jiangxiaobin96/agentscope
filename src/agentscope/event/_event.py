@@ -51,9 +51,12 @@ class EventType(StrEnum):
 
     EXCEED_MAX_ITERS = "EXCEED_MAX_ITERS"
 
+    REQUIRE_ITERATION_EXTENSION = "REQUIRE_ITERATION_EXTENSION"
+
     REQUIRE_USER_CONFIRM = "REQUIRE_USER_CONFIRM"
     REQUIRE_EXTERNAL_EXECUTION = "REQUIRE_EXTERNAL_EXECUTION"
 
+    ITERATION_EXTENSION_RESULT = "ITERATION_EXTENSION_RESULT"
     USER_CONFIRM_RESULT = "USER_CONFIRM_RESULT"
     EXTERNAL_EXECUTION_RESULT = "EXTERNAL_EXECUTION_RESULT"
 
@@ -375,6 +378,23 @@ class ExceedMaxItersEvent(EventBase):
     """Name of the agent."""
 
 
+class RequireIterationExtensionEvent(EventBase):
+    """Require iteration extension event."""
+
+    type: Literal[
+        EventType.REQUIRE_ITERATION_EXTENSION
+    ] = EventType.REQUIRE_ITERATION_EXTENSION
+    """Event type."""
+    reply_id: str
+    """ID of the reply message associated with this run."""
+    name: str
+    """Name of the agent."""
+    current_iteration: int
+    """The current executed iteration count when the loop pauses."""
+    max_iterations: int
+    """The iteration budget that has just been exhausted."""
+
+
 class RequireUserConfirmEvent(EventBase):
     """Require user confirm event."""
 
@@ -399,6 +419,19 @@ class RequireExternalExecutionEvent(EventBase):
     """ID of the reply message associated with this run."""
     tool_calls: List[ToolCallBlock]
     """Tool calls to be executed externally."""
+
+
+class IterationExtensionResultEvent(EventBase):
+    """Iteration extension result event."""
+
+    type: Literal[
+        EventType.ITERATION_EXTENSION_RESULT
+    ] = EventType.ITERATION_EXTENSION_RESULT
+    """Event type."""
+    reply_id: str
+    """ID of the reply message associated with this run."""
+    confirmed: bool
+    """Whether the user confirmed continuing the reply."""
 
 
 class ConfirmResult(BaseModel):
@@ -479,6 +512,7 @@ AgentEvent: TypeAlias = (
     ReplyStartEvent
     | ReplyEndEvent
     | ExceedMaxItersEvent
+    | RequireIterationExtensionEvent
     | RequireUserConfirmEvent
     | RequireExternalExecutionEvent
     | ModelCallStartEvent
@@ -500,6 +534,7 @@ AgentEvent: TypeAlias = (
     | ToolResultTextDeltaEvent
     | ToolResultDataDeltaEvent
     | ToolResultEndEvent
+    | IterationExtensionResultEvent
     | UserConfirmResultEvent
     | ExternalExecutionResultEvent
     | CustomEvent

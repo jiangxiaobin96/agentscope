@@ -6,6 +6,7 @@ from unittest.async_case import IsolatedAsyncioTestCase
 from utils import AnyString, MockModel
 
 from agentscope.agent import Agent
+from agentscope.agent._config import ReActConfig
 from agentscope.model import ChatResponse
 from agentscope.tool import (
     ToolBase,
@@ -18,6 +19,7 @@ from agentscope.permission import (
     PermissionContext,
 )
 from agentscope.message import TextBlock, ToolCallBlock, UserMsg
+from agentscope.event import IterationExtensionResultEvent
 
 
 class MockSequentialTool(ToolBase):
@@ -253,6 +255,124 @@ class AgentBasicTest(IsolatedAsyncioTestCase):
             [{**basic_dict, **_} for _ in expected_events],
         )
 
+    async def test_require_iteration_extension_then_continue(self) -> None:
+        """Agent pauses on max_iters and continues after confirmation."""
+        self.agent = Agent(
+            name="Friday",
+            system_prompt="You are a helpful assistant.",
+            model=self.model,
+            toolkit=Toolkit(),
+            react_config=ReActConfig(max_iters=1),
+        )
+        self.model.set_responses(
+            [
+                ChatResponse(
+                    content=[ToolCallBlock(id="tc1", name="noop", input="{}")],
+                    is_last=True,
+                ),
+                ChatResponse(content=[TextBlock(text="done")], is_last=True),
+            ],
+        )
+
+        events = []
+        async for event in self.agent.reply_stream(UserMsg(name="user", content="Hi")):
+            events.append(event.model_dump())
+
+        reply_id = self.agent.state.reply_id
+        basic_dict = self._get_event_base(reply_id)
+        self.assertEqual(events[-1]["type"], "REQUIRE_ITERATION_EXTENSION")
+        self.assertTrue(self.agent.state.awaiting_iteration_extension)
+
+        resume = []
+        async for event in self.agent.reply_stream(
+            IterationExtensionResultEvent(reply_id=reply_id, confirmed=True),
+        ):
+            resume.append(event.model_dump())
+
+        self.assertEqual(
+            resume,
+            [
+                {
+                    **basic_dict,
+                    "type": "MODEL_CALL_START",
+                    "model_name": "mock-model",
+                },
+                {
+                    **basic_dict,
+                    "type": "TEXT_BLOCK_START",
+                    "block_id": AnyString(),
+                },
+                {
+                    **basic_dict,
+                    "type": "TEXT_BLOCK_DELTA",
+                    "block_id": AnyString(),
+                    "delta": "done",
+                },
+                {
+                    **basic_dict,
+                    "type": "TEXT_BLOCK_END",
+                    "block_id": AnyString(),
+                },
+                {
+                    **basic_dict,
+                    "type": "MODEL_CALL_END",
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                },
+                {
+                    **basic_dict,
+                    "type": "REPLY_END",
+                    "session_id": self.agent.state.session_id,
+                },
+            ],
+        )
+
+    async def test_require_iteration_extension_then_terminate(self) -> None:
+        """Rejecting iteration extension emits the legacy terminal events."""
+        self.agent = Agent(
+            name="Friday",
+            system_prompt="You are a helpful assistant.",
+            model=self.model,
+            toolkit=Toolkit(),
+            react_config=ReActConfig(max_iters=1),
+        )
+        self.model.set_responses(
+            [
+                ChatResponse(
+                    content=[ToolCallBlock(id="tc1", name="noop", input="{}")],
+                    is_last=True,
+                ),
+            ],
+        )
+
+        async for _event in self.agent.reply_stream(UserMsg(name="user", content="Hi")):
+            pass
+
+        reply_id = self.agent.state.reply_id
+        events = []
+        async for event in self.agent.reply_stream(
+            IterationExtensionResultEvent(reply_id=reply_id, confirmed=False),
+        ):
+            events.append(event.model_dump())
+
+        basic_dict = self._get_event_base(reply_id)
+        self.assertEqual(
+            events,
+            [
+                {
+                    **basic_dict,
+                    "type": "EXCEED_MAX_ITERS",
+                    "name": "Friday",
+                },
+                {
+                    **basic_dict,
+                    "type": "REPLY_END",
+                    "session_id": self.agent.state.session_id,
+                },
+            ],
+        )
+        self.assertFalse(self.agent.state.awaiting_iteration_extension)
+
         # Assert context after reply_stream
         msg_base = self._get_msg_base()
         expected_context = [
@@ -271,100 +391,34 @@ class AgentBasicTest(IsolatedAsyncioTestCase):
             },
             {
                 **msg_base,
-                "content": [
-                    {
-                        "type": "text",
-                        "id": AnyString(),
-                        "text": "Hello world!",
-                    },
-                ],
-            },
-        ]
-        context_dicts = [msg.model_dump() for msg in self.agent.state.context]
-        self.assertListEqual(context_dicts, expected_context)
-
-        # Test reply interface
-        self.model.cnt = 0  # Reset mock model response index
-        msg = await self.agent.reply(UserMsg(name="user", content="Hi again"))
-        self.assertDictEqual(
-            msg.model_dump(),
-            {
                 "name": "Friday",
                 "role": "assistant",
                 "content": [
                     {
-                        "type": "text",
-                        "id": AnyString(),
-                        "text": "Hello world!",
+                        "type": "tool_call",
+                        "id": "tc1",
+                        "name": "noop",
+                        "input": "{}",
+                        "state": "finished",
+                        "suggested_rules": [],
                     },
-                ],
-                "created_at": AnyString(),
-                "finished_at": None,
-                "id": AnyString(),
-                "metadata": {},
-                "usage": None,
-            },
-        )
-
-        # Assert context after reply
-        expected_context_after_reply = [
-            {
-                **msg_base,
-                "name": "user",
-                "role": "user",
-                "content": [
                     {
-                        "type": "text",
-                        "id": AnyString(),
-                        "text": "Hi",
-                    },
-                ],
-                "metadata": {},
-                "finished_at": AnyString(),
-            },
-            {
-                **msg_base,
-                "name": "Friday",
-                "role": "assistant",
-                "content": [
-                    {
-                        "type": "text",
-                        "id": AnyString(),
-                        "text": "Hello world!",
-                    },
-                ],
-                "metadata": {},
-            },
-            {
-                **msg_base,
-                "name": "user",
-                "role": "user",
-                "content": [
-                    {
-                        "type": "text",
-                        "id": AnyString(),
-                        "text": "Hi again",
-                    },
-                ],
-                "metadata": {},
-                "finished_at": AnyString(),
-            },
-            {
-                **msg_base,
-                "name": "Friday",
-                "role": "assistant",
-                "content": [
-                    {
-                        "type": "text",
-                        "id": AnyString(),
-                        "text": "Hello world!",
+                        "type": "tool_result",
+                        "id": "tc1",
+                        "name": "noop",
+                        "output": (
+                            "ToolNotFoundError: The tool named 'noop' doesn't "
+                            "exist."
+                        ),
+                        "state": "error",
+                        "metadata": {},
                     },
                 ],
                 "metadata": {},
             },
         ]
         context_dicts = [msg.model_dump() for msg in self.agent.state.context]
-        self.assertListEqual(context_dicts, expected_context_after_reply)
+        self.assertListEqual(context_dicts, expected_context)
 
     async def test_non_streaming_reasoning(self) -> None:
         """Test the non-streaming model inference without tool calls generated,

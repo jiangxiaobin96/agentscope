@@ -155,6 +155,15 @@ class AgentState(BaseModel):
     final message of the reply."""
     cur_iter: int = 0
     """The current iteration of the agent's reasoning-acting loop."""
+    max_iters_budget: int = 0
+    """The current iteration budget of the active reply.
+
+    Initialized from ``react_config.max_iters`` at the start of each new
+    reply, and increased when the user confirms an iteration extension.
+    """
+    awaiting_iteration_extension: bool = False
+    """Whether the active reply is paused waiting for an iteration-extension
+    decision from outside."""
 
     # =================================================================
     # The permission context

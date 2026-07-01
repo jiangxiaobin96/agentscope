@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from .message_bus._base import MessageBus
 
     from agentscope.event import (
+        IterationExtensionResultEvent,
         ExternalExecutionResultEvent,
         UserConfirmResultEvent,
     )
@@ -72,7 +73,8 @@ async def enqueue_run_trigger(
     agent_id: str,
     *,
     kind: Literal["wake", "resume"] = MessageBusKeys.WAKEUP_KIND_WAKE,
-    inputs: UserConfirmResultEvent
+    inputs: IterationExtensionResultEvent
+    | UserConfirmResultEvent
     | ExternalExecutionResultEvent
     | None = None,
 ) -> None:

@@ -37,7 +37,11 @@ from .._service import (
 )
 from ..message_bus import MessageBus, MessageBusKeys
 from .._bus_ops import enqueue_run_trigger
-from ...event import UserConfirmResultEvent, ExternalExecutionResultEvent
+from ...event import (
+    IterationExtensionResultEvent,
+    UserConfirmResultEvent,
+    ExternalExecutionResultEvent,
+)
 
 chat_router = APIRouter(
     prefix="/chat",
@@ -112,7 +116,11 @@ async def chat(
     # ------------------------------------------------------------------
     if isinstance(
         request.input,
-        (UserConfirmResultEvent, ExternalExecutionResultEvent),
+        (
+            IterationExtensionResultEvent,
+            UserConfirmResultEvent,
+            ExternalExecutionResultEvent,
+        ),
     ):
         run_session_id = request.session_id
         run_agent_id = request.agent_id

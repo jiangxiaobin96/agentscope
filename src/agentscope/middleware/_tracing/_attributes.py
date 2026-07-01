@@ -139,7 +139,8 @@ class SpanAttributes:
     AGENTSCOPE_INCOMING_EVENT_TYPE = "agentscope.agent.incoming_event_type"
     """Type of the continuation event passed to the second reply call.
 
-    Possible values: ``"user_confirm_result"``,
+    Possible values: ``"iteration_extension_result"``,
+    ``"user_confirm_result"``,
     ``"external_execution_result"``.
     """
 

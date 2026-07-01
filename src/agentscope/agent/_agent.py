@@ -25,8 +25,10 @@ from ..event import (
     AgentEvent,
     ModelCallEndEvent,
     ModelCallStartEvent,
+    IterationExtensionResultEvent,
     ReplyEndEvent,
     ReplyStartEvent,
+    RequireIterationExtensionEvent,
     TextBlockDeltaEvent,
     TextBlockEndEvent,
     TextBlockStartEvent,
@@ -191,6 +193,7 @@ class Agent:
         self,
         inputs: Msg
         | list[Msg]
+        | IterationExtensionResultEvent
         | UserConfirmResultEvent
         | ExternalExecutionResultEvent
         | None = None,
@@ -216,6 +219,7 @@ class Agent:
         self,
         inputs: Msg
         | list[Msg]
+        | IterationExtensionResultEvent
         | UserConfirmResultEvent
         | ExternalExecutionResultEvent
         | None = None,
@@ -223,13 +227,15 @@ class Agent:
         """Reply to the given inputs, consuming all streamed events.
 
         Args:
-            inputs (`Msg | list[Msg] | UserConfirmResultEvent | \
+            inputs (`Msg | list[Msg] | IterationExtensionResultEvent |
+            UserConfirmResultEvent | \
             ExternalExecutionResultEvent | None`, optional):
                 The inputs that trigger this reply. It can be:
 
                 - a single `Msg` or a list of `Msg` objects to start a new
                   reply,
-                - a `UserConfirmResultEvent` or
+                - a `IterationExtensionResultEvent`,
+                  `UserConfirmResultEvent` or
                   `ExternalExecutionResultEvent` to continue from the
                   outside interaction required by the previous reply,
                 - `None` if there is nothing new to feed in (e.g. just
@@ -497,6 +503,7 @@ class Agent:
         self,
         inputs: Msg
         | list[Msg]
+        | IterationExtensionResultEvent
         | UserConfirmResultEvent
         | ExternalExecutionResultEvent
         | None = None,
@@ -511,6 +518,7 @@ class Agent:
                 index: int = 0,
                 inputs: Msg
                 | list[Msg]
+                | IterationExtensionResultEvent
                 | UserConfirmResultEvent
                 | ExternalExecutionResultEvent
                 | None = inputs,
@@ -542,17 +550,27 @@ class Agent:
         self,
         inputs: Msg
         | list[Msg]
+        | IterationExtensionResultEvent
         | UserConfirmResultEvent
         | ExternalExecutionResultEvent
         | None = None,
     ) -> AsyncGenerator[AgentEvent | Msg, None]:
         """Core reply logic."""
         # Dispatch the unified inputs by type into the legacy local variables
-        event: (UserConfirmResultEvent | ExternalExecutionResultEvent | None)
+        event: (
+            IterationExtensionResultEvent
+            | UserConfirmResultEvent
+            | ExternalExecutionResultEvent
+            | None
+        )
         msgs: Msg | list[Msg] | None
         if isinstance(
             inputs,
-            (UserConfirmResultEvent, ExternalExecutionResultEvent),
+            (
+                IterationExtensionResultEvent,
+                UserConfirmResultEvent,
+                ExternalExecutionResultEvent,
+            ),
         ):
             event = inputs
             msgs = None
@@ -575,11 +593,18 @@ class Agent:
         if is_awaiting:
             async for evt in self._handle_incoming_event(event):
                 yield evt
+            if (
+                isinstance(event, IterationExtensionResultEvent)
+                and not event.confirmed
+            ):
+                return
         else:
             await self._handle_incoming_messages(msgs)
             # Update the context with the incoming message and state
             self.state.reply_id = _generate_id()
             self.state.cur_iter = 0
+            self.state.max_iters_budget = self.react_config.max_iters
+            self.state.awaiting_iteration_extension = False
 
             yield ReplyStartEvent(
                 session_id=self.state.session_id,
@@ -587,11 +612,14 @@ class Agent:
                 name=self.name,
             )
 
+        if self.state.max_iters_budget <= 0:
+            self.state.max_iters_budget = max(self.react_config.max_iters, 1)
+
         # ===================================================================
         # Step 3: Enter the reasoning-acting loop until reaching max_iters or
         #  no more tool calls to execute
         # ===================================================================
-        while self.state.cur_iter < self.react_config.max_iters:
+        while self.state.cur_iter < self.state.max_iters_budget:
             # ===============================================================
             # Step 3.1:
             # ===============================================================
@@ -671,6 +699,19 @@ class Agent:
         # ===================================================================
         # Step 4: Handling the max iteration executed
         # ===================================================================
+        self.state.awaiting_iteration_extension = True
+        yield RequireIterationExtensionEvent(
+            reply_id=self.state.reply_id,
+            name=self.name,
+            current_iteration=self.state.cur_iter,
+            max_iterations=self.state.max_iters_budget,
+        )
+
+    async def _terminate_on_max_iters(
+        self,
+    ) -> AsyncGenerator[ExceedMaxItersEvent | ReplyEndEvent | Msg, None]:
+        """Emit the legacy terminal events after max-iteration exhaustion."""
+        self.state.awaiting_iteration_extension = False
         yield ExceedMaxItersEvent(
             reply_id=self.state.reply_id,
             name=self.name,
@@ -679,7 +720,7 @@ class Agent:
             "Agent %s exceeds the max iteration numbers %d. "
             "Stop the react loop.",
             self.name,
-            self.react_config.max_iters,
+            self.state.max_iters_budget,
         )
 
         # Mirror the normal-exit path so subscribers (e.g. SSE clients
@@ -880,13 +921,17 @@ class Agent:
 
     async def _check_incoming_event(
         self,
-        event: UserConfirmResultEvent | ExternalExecutionResultEvent | None,
+        event: IterationExtensionResultEvent
+        | UserConfirmResultEvent
+        | ExternalExecutionResultEvent
+        | None,
     ) -> bool:
         """Check if the agent is waiting for the incoming event, if no, raise
         error.
 
         Args:
-            event (`UserConfirmResultEvent | ExternalExecutionResultEvent \
+            event (`IterationExtensionResultEvent | UserConfirmResultEvent |
+            ExternalExecutionResultEvent \
             | None`):
                 The incoming event to be checked.
 
@@ -904,6 +949,7 @@ class Agent:
         """
         awaiting_confirmations = []
         awaiting_external_executions = []
+        awaiting_iteration_extension = self.state.awaiting_iteration_extension
 
         last_msg = self._get_last_msg()
         if last_msg:
@@ -924,16 +970,32 @@ class Agent:
 
         # No incoming event but needed
         if event is None and (
-            awaiting_confirmations or awaiting_external_executions
+            awaiting_confirmations
+            or awaiting_external_executions
+            or awaiting_iteration_extension
         ):
             raise ValueError(
                 f"Agent is waiting for {len(awaiting_confirmations)} tool "
                 f"calls and external execution results for "
                 f"{len(awaiting_external_executions)} tool calls, "
+                f"iteration extension={awaiting_iteration_extension}, "
                 f"but received no event.",
             )
 
+        if isinstance(event, IterationExtensionResultEvent):
+            if not awaiting_iteration_extension:
+                raise ValueError(
+                    "Agent is not waiting for iteration extension, but "
+                    f"received IterationExtensionResultEvent: {event}",
+                )
+            return True
+
         if isinstance(event, UserConfirmResultEvent):
+            if awaiting_iteration_extension:
+                raise ValueError(
+                    "Agent is waiting for iteration extension, but received "
+                    f"UserConfirmResultEvent: {event}",
+                )
             if not awaiting_confirmations:
                 raise ValueError(
                     f"Agent is not waiting for user confirmation, "
@@ -951,6 +1013,11 @@ class Agent:
                 )
 
         if isinstance(event, ExternalExecutionResultEvent):
+            if awaiting_iteration_extension:
+                raise ValueError(
+                    "Agent is waiting for iteration extension, but received "
+                    f"ExternalExecutionResultEvent: {event}",
+                )
             if not awaiting_external_executions:
                 raise ValueError(
                     f"Agent is not waiting for external execution result, "
@@ -971,9 +1038,15 @@ class Agent:
 
     async def _handle_incoming_event(
         self,
-        event: UserConfirmResultEvent | ExternalExecutionResultEvent | None,
+        event: IterationExtensionResultEvent
+        | UserConfirmResultEvent
+        | ExternalExecutionResultEvent
+        | None,
     ) -> AsyncGenerator[
-        ToolResultStartEvent
+        ExceedMaxItersEvent
+        | ReplyEndEvent
+        | Msg
+        | ToolResultStartEvent
         | ToolResultTextDeltaEvent
         | ToolResultDataDeltaEvent
         | ToolResultEndEvent,
@@ -982,12 +1055,15 @@ class Agent:
         """Handle the incoming event and update the context accordingly.
 
         Args:
-            event (`UserConfirmResultEvent | ExternalExecutionResultEvent \
+            event (`IterationExtensionResultEvent | UserConfirmResultEvent |
+            ExternalExecutionResultEvent \
             | None`):
                 The incoming event to be handled.
 
         Yields:
-            `ToolResultStartEvent \
+            `ExceedMaxItersEvent \
+            | ReplyEndEvent \
+            | ToolResultStartEvent \
             | ToolResultTextDeltaEvent \
             | ToolResultDataDeltaEvent \
             | ToolResultEndEvent`:
@@ -997,7 +1073,18 @@ class Agent:
         if event is None or len(self.state.context) == 0:
             return
 
-        if isinstance(event, UserConfirmResultEvent):
+        if isinstance(event, IterationExtensionResultEvent):
+            self.state.awaiting_iteration_extension = False
+            if event.confirmed:
+                self.state.max_iters_budget = max(
+                    self.state.max_iters_budget,
+                    self.state.cur_iter,
+                ) + max(self.react_config.max_iters, 1)
+            else:
+                async for evt in self._terminate_on_max_iters():
+                    yield evt
+
+        elif isinstance(event, UserConfirmResultEvent):
             # The confirmed tool calls
             confirmed_tool_calls = {
                 _.tool_call.id: _ for _ in event.confirm_results

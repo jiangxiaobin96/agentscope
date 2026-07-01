@@ -33,9 +33,11 @@ from agentscope.event import (
     DataBlockEndEvent,
     DataBlockStartEvent,
     ExternalExecutionResultEvent,
+    IterationExtensionResultEvent,
     ModelCallEndEvent,
     ReplyEndEvent,
     RequireExternalExecutionEvent,
+    RequireIterationExtensionEvent,
     RequireUserConfirmEvent,
     TextBlockDeltaEvent,
     TextBlockEndEvent,
@@ -362,6 +364,21 @@ class EventToMessageTest(IsolatedAsyncioTestCase):
         gt_require_confirm = _base(
             _s4_prefix + [_tcb(_TC_ALLOW, "search", '{"q": "hi"}', "asking")],
         )
+
+        # Iteration extension events should not mutate Msg content.
+        ev_require_iteration_extension = RequireIterationExtensionEvent(
+            reply_id=_REPLY_ID,
+            name="agent",
+            current_iteration=20,
+            max_iterations=20,
+        )
+        gt_require_iteration_extension = gt_require_confirm
+
+        ev_iteration_extension_result = IterationExtensionResultEvent(
+            reply_id=_REPLY_ID,
+            confirmed=True,
+        )
+        gt_iteration_extension_result = gt_require_confirm
 
         # UserConfirmResultEvent (confirmed=True)  → state: asking → allowed
         ev_user_confirmed = UserConfirmResultEvent(
@@ -748,6 +765,8 @@ class EventToMessageTest(IsolatedAsyncioTestCase):
             ev_tc_allow_delta2,
             ev_tc_allow_end,
             ev_require_confirm,
+            ev_require_iteration_extension,
+            ev_iteration_extension_result,
             ev_user_confirmed,
             ev_result_start,
             ev_result_text1,
@@ -798,6 +817,8 @@ class EventToMessageTest(IsolatedAsyncioTestCase):
             gt_tc_allow_delta2,
             gt_tc_allow_end,
             gt_require_confirm,
+            gt_require_iteration_extension,
+            gt_iteration_extension_result,
             gt_user_confirmed,
             gt_result_start,
             gt_result_text1,
